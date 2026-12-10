@@ -1,0 +1,35 @@
+name: Publicar release de OrderHub
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Crear ZIP instalable
+        id: build
+        run: |
+          set -e
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p build/orderhub
+          rsync -a --exclude='.git' --exclude='.github' --exclude='build' --exclude='*.zip' ./ build/orderhub/
+          find build -name '.DS_Store' -delete
+          cd build
+          zip -r ../orderhub.zip orderhub
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Publicar release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: OrderHub ${{ steps.build.outputs.version }}
+          generate_release_notes: true
+          files: orderhub.zip
