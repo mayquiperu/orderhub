@@ -1,3 +1,5 @@
+![OrderHub](assets/img/orderhub-logo.png)
+
 # OrderHub
 
 Plugin de Wordpress que es un panel independiente para gestionar pedidos de WooCommerce con login propio, etapas de entrega, notificaciones por correo, inventario, ventas, reportes y exportaciones.
