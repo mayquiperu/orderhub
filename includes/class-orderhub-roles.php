@@ -15,6 +15,7 @@ class OrderHub_Roles {
 	const ADD_NOTES        = 'orderhub_add_notes';
 	const EXPORT           = 'orderhub_export';
 	const MANAGE_INVENTORY = 'orderhub_manage_inventory';
+	const MANAGE_COUPONS   = 'orderhub_manage_coupons';
 
 	const ROLE_VENDEDOR = 'orderhub_vendedor';
 	const ROLE_DESPACHO = 'orderhub_despacho';
@@ -27,10 +28,11 @@ class OrderHub_Roles {
 				'order'         => 10,
 				'display'       => __( 'Vendedor', 'orderhub' ),
 				'capabilities'  => array(
-					self::ACCESS        => true,
-					self::CHANGE_STATUS => true,
-					self::ADD_NOTES     => true,
-					self::EXPORT        => true,
+					self::ACCESS          => true,
+					self::CHANGE_STATUS   => true,
+					self::ADD_NOTES       => true,
+					self::EXPORT          => true,
+					self::MANAGE_COUPONS  => true,
 				),
 			),
 			self::ROLE_DESPACHO => array(
@@ -57,7 +59,7 @@ class OrderHub_Roles {
 		// El administrador siempre tiene todo.
 		$admin = get_role( 'administrator' );
 		if ( $admin ) {
-			foreach ( array( self::ACCESS, self::CHANGE_STATUS, self::ADD_NOTES, self::EXPORT, self::MANAGE_INVENTORY ) as $cap ) {
+			foreach ( array( self::ACCESS, self::CHANGE_STATUS, self::ADD_NOTES, self::EXPORT, self::MANAGE_INVENTORY, self::MANAGE_COUPONS ) as $cap ) {
 				if ( ! $admin->has_cap( $cap ) ) {
 					$admin->add_cap( $cap );
 				}
@@ -77,7 +79,7 @@ class OrderHub_Roles {
 		}
 		$admin = get_role( 'administrator' );
 		if ( $admin ) {
-			foreach ( array( self::ACCESS, self::CHANGE_STATUS, self::ADD_NOTES, self::EXPORT, self::MANAGE_INVENTORY ) as $cap ) {
+			foreach ( array( self::ACCESS, self::CHANGE_STATUS, self::ADD_NOTES, self::EXPORT, self::MANAGE_INVENTORY, self::MANAGE_COUPONS ) as $cap ) {
 				$admin->remove_cap( $cap );
 			}
 		}

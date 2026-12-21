@@ -18,7 +18,7 @@ $oh_items      = $order->get_items();
 <head>
 	<meta charset="<?php bloginfo( 'charset' ); ?>" />
 	<meta name="viewport" content="width=device-width, initial-scale=1" />
-	<title><?php echo esc_html( sprintf( __( 'Packing slip %s - %s', 'orderhub' ), $order->get_order_number(), $oh_site_name ) ); ?></title>
+	<title><?php echo esc_html( sprintf( __( 'Packing slip %s - %s', 'orderhub' ), OrderHub_Plugin::order_number( $order ), $oh_site_name ) ); ?></title>
 	<style>
 		* { box-sizing: border-box; }
 		body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #111827; margin: 0; background: #f3f4f6; }
@@ -93,7 +93,7 @@ $oh_items      = $order->get_items();
 
 			<div class="ohp-block">
 				<h2><?php esc_html_e( 'Pedido', 'orderhub' ); ?></h2>
-				<p><strong>#<?php echo esc_html( $order->get_order_number() ); ?></strong></p>
+				<p><strong>#<?php echo esc_html( OrderHub_Plugin::order_number( $order ) ); ?></strong></p>
 				<p><?php echo $order->get_date_created() ? esc_html( $order->get_date_created()->date( 'd/m/Y H:i' ) ) : ''; ?></p>
 				<p><?php echo esc_html( wc_get_order_status_name( $order->get_status() ) ); ?></p>
 				<?php if ( $order->get_payment_method_title() ) : ?>

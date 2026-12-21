@@ -18,7 +18,10 @@ class OrderHub_Plugin {
 		add_action( 'init', array( $this, 'load_textdomain' ) );
 		add_action( 'init', array( $this, 'register_shortcode' ) );
 		add_action( 'init', array( $this, 'register_assets' ) );
+		OrderHub_Mailer::register();
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue_frontend' ) );
+		// Clase de body para que el panel se pinte a todo el ancho (ver panel.css).
+		add_filter( 'body_class', array( $this, 'add_panel_body_class' ) );
 
 		// Seguridad: los usuarios del panel no entran a wp-admin.
 		add_action( 'admin_init', array( $this, 'restrict_admin' ) );
@@ -70,17 +73,37 @@ class OrderHub_Plugin {
 		if ( ! is_page() && ! is_singular() ) {
 			return;
 		}
+		if ( $this->is_panel_view() || ( is_user_logged_in() && current_user_can( OrderHub_Roles::ACCESS ) ) ) {
+			wp_enqueue_style( 'orderhub' );
+			wp_enqueue_script( 'orderhub' );
+		}
+	}
+
+	/**
+	 * ¿Estamos en la página pública del panel (shortcode o página configurada)?
+	 */
+	private function is_panel_view() {
+		global $post;
 		$panel_page = (int) get_option( self::PAGE_OPT );
 		$queried    = get_queried_object_id();
-		global $post;
 
 		$has_shortcode = $post && ( has_shortcode( $post->post_content, 'orderhub' ) || has_shortcode( $post->post_content, 'eureka_panel_pedidos' ) );
 		$is_panel_page = $panel_page && (int) $queried === $panel_page;
 
-		if ( $has_shortcode || $is_panel_page || ( is_user_logged_in() && current_user_can( OrderHub_Roles::ACCESS ) ) ) {
-			wp_enqueue_style( 'orderhub' );
-			wp_enqueue_script( 'orderhub' );
+		return (bool) ( $has_shortcode || $is_panel_page );
+	}
+
+	/**
+	 * Marca la página del panel para que el CSS lo deje a todo el ancho.
+	 *
+	 * @param array $classes Clases del body.
+	 * @return array
+	 */
+	public function add_panel_body_class( $classes ) {
+		if ( $this->is_panel_view() ) {
+			$classes[] = 'oh-panel-page';
 		}
+		return $classes;
 	}
 
 	public function declare_hpos_compat() {
@@ -161,6 +184,10 @@ class OrderHub_Plugin {
 			),
 			'inventario'   => array(
 				'label' => __( 'Inventario', 'orderhub' ),
+				'cap'   => OrderHub_Roles::ACCESS,
+			),
+			'descuentos'   => array(
+				'label' => __( 'Códigos de descuento', 'orderhub' ),
 				'cap'   => OrderHub_Roles::ACCESS,
 			),
 			// Usuarios se gestiona desde wp-admin (menú OrderHub), no desde el panel.
@@ -500,6 +527,10 @@ class OrderHub_Plugin {
 		// Detalle de un pedido (siempre dentro de la sección "pedidos").
 		if ( isset( $_GET['order_id'] ) ) {
 			$order = wc_get_order( absint( $_GET['order_id'] ) );
+			if ( $order && self::is_refund( $order ) ) {
+				// Un reembolso no es un pedido: no se muestra su detalle.
+				$order = false;
+			}
 			$section = 'pedidos';
 			$notice  = $this->get_notice( 'pedidos' );
 			ob_start();
@@ -531,6 +562,10 @@ class OrderHub_Plugin {
 			case 'inventario':
 				$panel_url = $this->get_panel_url();
 				include ORDERHUB_PATH . 'templates/inventory.php';
+				break;
+			case 'descuentos':
+				$panel_url = $this->get_panel_url();
+				include ORDERHUB_PATH . 'templates/coupons.php';
 				break;
 			case 'configuracion':
 				$pages           = get_pages( array( 'post_status' => 'publish' ) );
@@ -606,6 +641,20 @@ class OrderHub_Plugin {
 				return __( 'El CSV debe tener columnas: nombre del producto, SKU, existencia, cantidad.', 'orderhub' );
 			}
 			return '';
+		}
+		if ( 'descuentos' === $section ) {
+			$map = array(
+				'created'         => __( 'Código de descuento creado.', 'orderhub' ),
+				'updated'         => __( 'Código de descuento actualizado.', 'orderhub' ),
+				'deleted'         => __( 'Código de descuento borrado.', 'orderhub' ),
+				'activated'       => __( 'Código de descuento activado. Ya se puede usar en el checkout.', 'orderhub' ),
+				'deactivated'     => __( 'Código de descuento desactivado. Ya no se puede usar en el checkout.', 'orderhub' ),
+				'coupons_enabled' => __( 'Los cupones de WooCommerce quedaron activados: el checkout ya muestra el campo de código.', 'orderhub' ),
+				'missing_code'    => __( 'Escribe el código del descuento.', 'orderhub' ),
+				'duplicate_code'  => __( 'Ya existe un código de descuento con ese nombre.', 'orderhub' ),
+				'not_found'       => __( 'Código de descuento no encontrado.', 'orderhub' ),
+			);
+			return isset( $map[ $raw ] ) ? $map[ $raw ] : '';
 		}
 		if ( 'pedidos' === $section ) {
 			if ( 'stage' === $raw ) {
@@ -701,6 +750,39 @@ class OrderHub_Plugin {
 		return OrderHub_Stages::get( $order ) === $stage;
 	}
 
+	/**
+	 * ¿Es un reembolso? No es un pedido: no debe entrar en los listados.
+	 *
+	 * WooCommerce devuelve los reembolsos (WC_Order_Refund, o
+	 * Automattic\WooCommerce\Admin\Overrides\OrderRefund) como si fueran pedidos
+	 * porque "shop_order_refund" esta en wc_get_order_types( 'view-orders' ).
+	 *
+	 * @param mixed $order Objeto devuelto por WooCommerce.
+	 * @return bool
+	 */
+	public static function is_refund( $order ) {
+		if ( $order instanceof WC_Order_Refund ) {
+			return true;
+		}
+		return is_object( $order ) && ! method_exists( $order, 'get_order_number' );
+	}
+
+	/**
+	 * Numero de pedido seguro para cualquier objeto de WooCommerce.
+	 *
+	 * Los reembolsos no definen get_order_number(): llamarlo lanza un Error fatal
+	 * y tumba la pagina (y el editor de Elementor, que precarga el contenido).
+	 *
+	 * @param mixed $order Objeto de pedido.
+	 * @return string
+	 */
+	public static function order_number( $order ) {
+		if ( is_object( $order ) && method_exists( $order, 'get_order_number' ) ) {
+			return (string) $order->get_order_number();
+		}
+		return is_object( $order ) && method_exists( $order, 'get_id' ) ? (string) $order->get_id() : '';
+	}
+
 	private function render_orders_table() {
 		if ( ! function_exists( 'wc_get_orders' ) ) {
 			echo '<div class="oh-notice oh-error">' . esc_html__( 'WooCommerce no esta activo.', 'orderhub' ) . '</div>';
@@ -720,6 +802,9 @@ class OrderHub_Plugin {
 			foreach ( wc_order_search( $f['search'] ) as $oid ) {
 				$order = wc_get_order( $oid );
 				if ( ! $order ) {
+					continue;
+				}
+				if ( self::is_refund( $order ) ) {
 					continue;
 				}
 				if ( ! self::status_matches( $order, $f['status'] ) ) {
@@ -755,6 +840,8 @@ class OrderHub_Plugin {
 				'paginate' => true,
 				'orderby'  => 'date',
 				'order'    => 'DESC',
+				// Solo pedidos: sin esto WooCommerce tambien devuelve reembolsos.
+				'type'     => 'shop_order',
 				'status'   => 'all' === $f['status'] ? array_keys( wc_get_order_statuses() ) : $f['status'],
 			);
 			if ( 'all' !== $f['stage'] ) {
@@ -817,6 +904,9 @@ class OrderHub_Plugin {
 				if ( ! $order ) {
 					continue;
 				}
+				if ( self::is_refund( $order ) ) {
+					continue;
+				}
 				if ( 'all' !== $status ) {
 					$allowed = is_array( $status ) ? $status : array( $status );
 					if ( ! in_array( $order->get_status(), $allowed, true ) && ! in_array( 'wc-' . $order->get_status(), $allowed, true ) ) {
@@ -845,6 +935,8 @@ class OrderHub_Plugin {
 			'limit'   => $limit,
 			'orderby' => 'date',
 			'order'   => 'DESC',
+			// Solo pedidos: sin esto WooCommerce tambien devuelve reembolsos.
+			'type'    => 'shop_order',
 			'status'  => 'all' === $status ? array_keys( wc_get_order_statuses() ) : $status,
 		);
 		if ( 'all' !== $stage ) {
@@ -930,7 +1022,7 @@ class OrderHub_Plugin {
 
 	public function set_initial_stage( $order_id, $order = null ) {
 		$order = $order instanceof WC_Order ? $order : wc_get_order( $order_id );
-		if ( $order && '' === $order->get_meta( OrderHub_Stages::META, true ) ) {
+		if ( $order && ! self::is_refund( $order ) && '' === $order->get_meta( OrderHub_Stages::META, true ) ) {
 			$order->update_meta_data( OrderHub_Stages::META, 'recibido' );
 			$order->save();
 			// Notifica "Recibido" al cliente cuando se crea el pedido.
@@ -947,7 +1039,7 @@ class OrderHub_Plugin {
 			wp_die( esc_html__( 'No tienes permiso para cambiar etapas.', 'orderhub' ) );
 		}
 		$order = wc_get_order( $order_id );
-		if ( ! $order ) {
+		if ( ! $order || self::is_refund( $order ) ) {
 			wp_safe_redirect( $this->get_panel_url() );
 			exit;
 		}
@@ -978,7 +1070,7 @@ class OrderHub_Plugin {
 		if ( $ids && in_array( $stage, OrderHub_Stages::slugs(), true ) ) {
 			foreach ( $ids as $id ) {
 				$order = wc_get_order( $id );
-				if ( ! $order || OrderHub_Stages::get( $order ) === $stage ) {
+				if ( ! $order || self::is_refund( $order ) || OrderHub_Stages::get( $order ) === $stage ) {
 					continue;
 				}
 				OrderHub_Stages::set( $order, $stage );
@@ -999,7 +1091,7 @@ class OrderHub_Plugin {
 			wp_die( esc_html__( 'Sin permisos para cambiar estados.', 'orderhub' ) );
 		}
 		$order = wc_get_order( $order_id );
-		if ( ! $order ) {
+		if ( ! $order || self::is_refund( $order ) ) {
 			wp_safe_redirect( $this->get_panel_url() );
 			exit;
 		}
@@ -1020,7 +1112,7 @@ class OrderHub_Plugin {
 			wp_die( esc_html__( 'No tienes permiso para agregar notas.', 'orderhub' ) );
 		}
 		$order = wc_get_order( $order_id );
-		if ( ! $order ) {
+		if ( ! $order || self::is_refund( $order ) ) {
 			wp_safe_redirect( $this->get_panel_url() );
 			exit;
 		}
@@ -1047,7 +1139,7 @@ class OrderHub_Plugin {
 		$order_id = isset( $_GET['order_id'] ) ? absint( wp_unslash( $_GET['order_id'] ) ) : 0;
 		check_admin_referer( 'orderhub_print_' . $order_id );
 		$order = wc_get_order( $order_id );
-		if ( ! $order ) {
+		if ( ! $order || self::is_refund( $order ) ) {
 			wp_safe_redirect( $this->get_panel_url() );
 			exit;
 		}
@@ -1083,6 +1175,9 @@ class OrderHub_Plugin {
 				if ( ! $order ) {
 					continue;
 				}
+				if ( self::is_refund( $order ) ) {
+					continue;
+				}
 				if ( ! self::status_matches( $order, $status ) ) {
 					continue;
 				}
@@ -1103,6 +1198,8 @@ class OrderHub_Plugin {
 				'limit'   => 1000,
 				'orderby' => 'date',
 				'order'   => 'DESC',
+				// Solo pedidos: sin esto WooCommerce tambien devuelve reembolsos.
+				'type'    => 'shop_order',
 				'status'  => 'all' === $status ? array_keys( wc_get_order_statuses() ) : $status,
 			);
 			if ( 'all' !== $stage ) {
@@ -1147,7 +1244,7 @@ class OrderHub_Plugin {
 			fputcsv(
 				$out,
 				array(
-					$order->get_order_number(),
+					self::order_number( $order ),
 					$order->get_date_created() ? $order->get_date_created()->date( 'Y-m-d H:i' ) : '',
 					OrderHub_Stages::label( OrderHub_Stages::get( $order ) ),
 					wc_get_order_status_name( $order->get_status() ),

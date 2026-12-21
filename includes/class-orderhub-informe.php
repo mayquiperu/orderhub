@@ -153,9 +153,9 @@ class OrderHub_Informe {
 		}
 
 		if ( $order_id ) {
-			// Informe de un solo pedido (p. ej. ?order_id=3122).
+			// Informe de un solo pedido (p. ej. ?order_id=3122). Un reembolso no es un pedido.
 			$order  = wc_get_order( $order_id );
-			$orders = $order ? array( $order ) : array();
+			$orders = ( $order && ! OrderHub_Plugin::is_refund( $order ) ) ? array( $order ) : array();
 		} else {
 			$orders = self::query_orders( $from, $to, $status, $stage, $search );
 		}
@@ -198,6 +198,9 @@ class OrderHub_Informe {
 				if ( ! $order ) {
 					continue;
 				}
+				if ( OrderHub_Plugin::is_refund( $order ) ) {
+					continue;
+				}
 				if ( ! self::status_matches( $order, $status ) ) {
 					continue;
 				}
@@ -228,6 +231,8 @@ class OrderHub_Informe {
 			'limit'   => -1, // Sin limite: todas las filas.
 			'orderby' => 'date',
 			'order'   => 'DESC',
+			// Solo pedidos: sin esto WooCommerce tambien devuelve reembolsos.
+			'type'    => 'shop_order',
 			'status'  => 'all' === $status ? array_keys( wc_get_order_statuses() ) : $status,
 		);
 		if ( 'all' !== $stage ) {
@@ -319,6 +324,10 @@ class OrderHub_Informe {
 	 * @return array[]
 	 */
 	public static function order_rows( $order, $with_feria = false ) {
+		// Un reembolso no es un pedido: no tiene datos de facturacion.
+		if ( OrderHub_Plugin::is_refund( $order ) ) {
+			return array();
+		}
 		// --- Usuario Comprador (A:D) ---
 		$comprador = trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() );
 		if ( '' === $comprador ) {
@@ -332,7 +341,7 @@ class OrderHub_Informe {
 
 		// --- Enviado a (E:K) ---
 		$izipay = self::izipay_status( $order );
-		$pedido = (string) $order->get_order_number();
+		$pedido = OrderHub_Plugin::order_number( $order );
 
 		$direccion = self::first_non_empty(
 			$order,

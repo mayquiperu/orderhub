@@ -164,7 +164,7 @@ if ( $is_bulk ) {
 							<td class="oh-col-check"><input type="checkbox" name="ids[]" value="<?php echo esc_attr( $order->get_id() ); ?>" class="oh-row-check" /></td>
 						<?php endif; ?>
 						<td data-label="<?php esc_attr_e( 'Pedido', 'orderhub' ); ?>">
-							<a class="oh-order-id" href="<?php echo esc_url( $detail_url ); ?>">#<?php echo esc_html( $order->get_order_number() ); ?></a>
+							<a class="oh-order-id" href="<?php echo esc_url( $detail_url ); ?>">#<?php echo esc_html( OrderHub_Plugin::order_number( $order ) ); ?></a>
 						</td>
 						<td data-label="<?php esc_attr_e( 'Fecha', 'orderhub' ); ?>">
 							<?php echo $order->get_date_created() ? esc_html( $order->get_date_created()->date( 'd/m/Y H:i' ) ) : '—'; ?>

@@ -20,6 +20,17 @@
 	color: var(--oh-text);
 }
 
+/* La página del panel ocupa todo el ancho de la ventana: el tema (Hello Elementor)
+   limita .site-main a 500–1140px según el breakpoint y .oh-wrap se queda en 1240px.
+   !important porque la hoja del tema llega con igual o mayor especificidad. */
+body.oh-panel-page .site-main,
+body.oh-panel-page .page-content,
+body.oh-panel-page .page-header,
+body.oh-panel-page .entry-title,
+body.oh-panel-page .oh-wrap {
+	max-width: none !important;
+}
+
 /* ---------- Topbar / marca ---------- */
 .oh-topbar {
 	display: flex;
@@ -599,3 +610,23 @@ button.oh-btn-mini { padding: 5px 11px; font-size: 13px; background: #fff; borde
 	.oh-admin-hero-brand h1 { font-size: 22px; }
 	.oh-admin-status th { width: 130px; }
 }
+
+/* ---------- Códigos de descuento ---------- */
+.oh-picker-block { margin: 0 0 18px; }
+.oh-picker-head { margin: 10px 0 6px; font-size: 13px; }
+.oh-picker-search { width: 100%; max-width: 420px; margin-bottom: 8px; }
+.oh-picker {
+	max-height: 260px; overflow-y: auto; padding: 8px 12px;
+	border: 1px solid var(--oh-border); border-radius: 8px; background: #fff;
+}
+.oh-picker-item {
+	display: flex; align-items: center; gap: 8px;
+	padding: 5px 4px; font-size: 13px; border-bottom: 1px solid #f1f4f8;
+}
+.oh-picker-item:last-child { border-bottom: 0; }
+.oh-picker-item input { margin: 0; flex: 0 0 auto; }
+.oh-picker-item span { flex: 1 1 auto; word-break: break-word; }
+.oh-picker-empty { margin: 4px 0; font-size: 13px; color: var(--oh-muted); }
+.oh-coupon-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.oh-coupon-actions form { margin: 0; }
+.oh-coupons-table code { font-size: 13px; }

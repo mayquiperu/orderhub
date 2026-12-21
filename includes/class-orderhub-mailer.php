@@ -17,6 +17,12 @@ defined( 'ABSPATH' ) || exit;
 class OrderHub_Mailer {
 	const OPTION = 'orderhub_email_settings';
 
+	/** Ventana (segundos) para considerar que la etapa ya fue notificada. */
+	const DUPLICATE_WINDOW = 1800;
+
+	/** Meta del pedido con las etapas ya notificadas (evita correos duplicados). */
+	const META_NOTIFIED = '_orderhub_stage_notified';
+
 	public static function defaults() {
 		$site = wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES );
 		return array(
@@ -25,6 +31,10 @@ class OrderHub_Mailer {
 			'footer'     => $site . "\n" . home_url( '/' ),
 			'from_name'  => $site,
 			'from_email' => get_option( 'admin_email' ),
+			// 'wc_override' : 'no' = dejar WooCommerce como está,
+			//                 'design' = forzar el diseño de OrderHub,
+			//                 'only'    = solo los correos de OrderHub.
+			'wc_override' => 'design',
 			'stages'     => array(
 				'recibido' => array(
 					'enabled' => 1,
@@ -66,6 +76,9 @@ class OrderHub_Mailer {
 		}
 		// normalize
 		$settings['enabled']    = ! empty( $settings['enabled'] ) ? 1 : 0;
+		if ( ! isset( $settings['wc_override'] ) || ! in_array( $settings['wc_override'], array( 'no', 'design', 'only' ), true ) ) {
+			$settings['wc_override'] = 'design';
+		}
 		$settings['logo_url']   = is_string( $settings['logo_url'] ) ? $settings['logo_url'] : '';
 		$settings['footer']     = is_string( $settings['footer'] ) ? $settings['footer'] : $defaults['footer'];
 		$settings['from_name']  = is_string( $settings['from_name'] ) ? $settings['from_name'] : $defaults['from_name'];
@@ -79,6 +92,7 @@ class OrderHub_Mailer {
 		$clean    = array();
 
 		$clean['enabled']    = empty( $raw['enabled'] ) ? 0 : 1;
+		$clean['wc_override'] = isset( $raw['wc_override'] ) && in_array( $raw['wc_override'], array( 'no', 'design', 'only' ), true ) ? $raw['wc_override'] : 'design';
 		$clean['logo_url']   = isset( $raw['logo_url'] ) ? esc_url_raw( trim( (string) $raw['logo_url'] ) ) : $current['logo_url'];
 		$clean['footer']     = isset( $raw['footer'] ) ? sanitize_textarea_field( (string) $raw['footer'] ) : $current['footer'];
 		$clean['from_name']  = isset( $raw['from_name'] ) ? sanitize_text_field( (string) $raw['from_name'] ) : $current['from_name'];
@@ -111,6 +125,253 @@ class OrderHub_Mailer {
 		return $clean;
 	}
 
+	/* ---------------------------------------------------------------------
+	 * Integración con los correos de WooCommerce
+	 * ------------------------------------------------------------------ */
+
+	/**
+	 * Correos de WooCommerce que pertenecen al cliente y tienen etapa propia.
+	 */
+	const WC_EMAIL_STAGES = array(
+		'customer_on_hold_order'    => 'recibido',
+		'customer_processing_order' => 'preparacion',
+		'customer_shipped_order'    => 'camino',
+		'customer_completed_order'  => 'entregado',
+	);
+
+	/** Estados de WooCommerce que equivalen a una etapa de OrderHub. */
+	const WC_STATUS_STAGES = array(
+		'on-hold'   => 'recibido',
+		'pending'   => 'recibido',
+		'processing' => 'preparacion',
+		'shipped'   => 'camino',
+		'completed' => 'entregado',
+	);
+
+	/**
+	 * Registra los hooks que conectan la configuración con los correos de WooCommerce.
+	 */
+	public static function register() {
+		add_action( 'init', array( __CLASS__, 'register_wc_hooks' ), 20 );
+	}
+
+	public static function register_wc_hooks() {
+		if ( ! class_exists( 'WooCommerce' ) ) {
+			return;
+		}
+		$mode = self::get_settings()['wc_override'];
+
+		// Anti-duplicado: si OrderHub ya notificó esa etapa hace poco,
+		// WooCommerce no vuelve a enviar su correo.
+		foreach ( array_keys( self::WC_EMAIL_STAGES ) as $email_id ) {
+			add_filter( 'woocommerce_email_enabled_' . $email_id, array( __CLASS__, 'filter_email_enabled' ), 999, 3 );
+		}
+
+		if ( 'only' === $mode ) {
+			// Solo los correos de OrderHub: se apagan los de cliente de WooCommerce.
+			foreach ( array_keys( self::WC_EMAIL_STAGES ) as $email_id ) {
+				add_filter( 'woocommerce_email_enabled_' . $email_id, '__return_false', 999 );
+			}
+			// Pero si cambia el estado del pedido, se avisa con el correo de la etapa.
+			add_action( 'woocommerce_order_status_changed', array( __CLASS__, 'on_status_changed' ), 20, 4 );
+			return;
+		}
+
+		if ( 'design' !== $mode ) {
+			return;
+		}
+
+		// Forzar el diseño de OrderHub en los correos que envía WooCommerce.
+		add_filter( 'woocommerce_email_header_image_url', array( __CLASS__, 'filter_header_image_url' ), 999, 1 );
+		add_filter( 'woocommerce_email_footer_text', array( __CLASS__, 'filter_footer_text' ), 999, 2 );
+		add_filter( 'woocommerce_email_styles', array( __CLASS__, 'filter_email_styles' ), 999, 2 );
+		add_filter( 'woocommerce_email_content_type', array( __CLASS__, 'filter_content_type' ), 999, 2 );
+		add_filter( 'woocommerce_mail_callback_params', array( __CLASS__, 'filter_mail_params' ), 999, 2 );
+	}
+
+	/**
+	 * Logo de la cabecera del correo = el logo configurado en OrderHub.
+	 */
+	public static function filter_header_image_url( $url ) {
+		$settings = self::get_settings();
+		if ( ! empty( $settings['logo_url'] ) ) {
+			return $settings['logo_url'];
+		}
+		return $url;
+	}
+
+	/**
+	 * Pie del correo = el texto configurado en OrderHub.
+	 */
+	public static function filter_footer_text( $text, $email = null ) {
+		$settings = self::get_settings();
+		if ( '' === trim( (string) $settings['footer'] ) ) {
+			return $text;
+		}
+		return $settings['footer'];
+	}
+
+	/**
+	 * Estilos de marca para que el correo se vea como el diseño de OrderHub.
+	 */
+	public static function filter_email_styles( $css, $email = null ) {
+		$css .= "\n" . self::brand_css();
+		return $css;
+	}
+
+	/**
+	 * Fuerza el envío en HTML cuando el correo corresponde a un pedido.
+	 */
+	public static function filter_content_type( $content_type, $email = null ) {
+		if ( 'text/html' !== $content_type && self::email_order( $email ) ) {
+			return 'text/html';
+		}
+		return $content_type;
+	}
+
+	/**
+	 * Sustituye asunto, contenido y cabeceras por los de OrderHub.
+	 *
+	 * @param array $params  Parámetros de wp_mail: to, subject, message, headers, attachments.
+	 * @param mixed $email   Objeto WC_Email.
+	 */
+	public static function filter_mail_params( $params, $email = null ) {
+		$settings = self::get_settings();
+		$order    = self::email_order( $email );
+
+		if ( ! $order || empty( $settings['enabled'] ) || 'design' !== $settings['wc_override'] ) {
+			return $params;
+		}
+
+		$email_id = is_object( $email ) && isset( $email->id ) ? (string) $email->id : '';
+		$stage    = self::stage_for_email( $email_id, $order );
+		$cfg      = isset( $settings['stages'][ $stage ] ) ? $settings['stages'][ $stage ] : null;
+
+		if ( ! $cfg || empty( $cfg['enabled'] ) ) {
+			return $params;
+		}
+
+		$subject = self::replace_shortcodes( $cfg['subject'], $order, $stage, false );
+		$body    = self::replace_shortcodes( $cfg['body'], $order, $stage, true );
+		$html    = self::wrap_html( $subject, $body, $settings, $order, $stage );
+
+		$params[1] = $subject;
+		$params[2] = $html;
+		$params[3] = self::ensure_html_header( isset( $params[3] ) ? (array) $params[3] : array() );
+
+		// Marca la etapa como notificada: el correo propio de OrderHub no se repetirá.
+		$notified = $order->get_meta( self::META_NOTIFIED, true );
+		$notified = is_array( $notified ) ? $notified : array();
+		$notified[ $stage ] = time();
+		$order->update_meta_data( self::META_NOTIFIED, $notified );
+		$order->save();
+
+		return $params;
+	}
+
+	/**
+	 * Cambio de estado de WooCommerce: avisa con el correo de la etapa
+	 * equivalente (solo en el modo «solo los correos de OrderHub»).
+	 */
+	public static function on_status_changed( $order_id, $from_status, $to_status, $order = null ) {
+		$order = $order instanceof WC_Order ? $order : wc_get_order( $order_id );
+		if ( ! $order ) {
+			return;
+		}
+		$status = is_string( $to_status ) ? $to_status : ( $order->get_status() );
+		$stage  = isset( self::WC_STATUS_STAGES[ $status ] ) ? self::WC_STATUS_STAGES[ $status ] : '';
+		if ( ! $stage ) {
+			return;
+		}
+		// Si OrderHub ya notificó esa etapa, no se repite.
+		$notified = $order->get_meta( self::META_NOTIFIED, true );
+		if ( is_array( $notified ) && isset( $notified[ $stage ] ) && ( time() - (int) $notified[ $stage ] ) < self::DUPLICATE_WINDOW ) {
+			return;
+		}
+		self::maybe_notify_stage( $order, $stage );
+	}
+
+	/**
+	 * Evita el correo duplicado de WooCommerce cuando OrderHub ya notificó la etapa.
+	 */
+	public static function filter_email_enabled( $enabled, $order = null, $email = null ) {
+		if ( ! $order instanceof WC_Order ) {
+			return $enabled;
+		}
+		$email_id = is_object( $email ) && isset( $email->id ) ? (string) $email->id : '';
+		$stage    = self::stage_for_email( $email_id, $order );
+		$notified = $order->get_meta( self::META_NOTIFIED, true );
+		if ( is_array( $notified ) && isset( $notified[ $stage ] ) && ( time() - (int) $notified[ $stage ] ) < self::DUPLICATE_WINDOW ) {
+			return false;
+		}
+		return $enabled;
+	}
+
+	/**
+	 * Etapa que corresponde a un correo de WooCommerce.
+	 */
+	private static function stage_for_email( $email_id, $order ) {
+		if ( isset( self::WC_EMAIL_STAGES[ $email_id ] ) ) {
+			return self::WC_EMAIL_STAGES[ $email_id ];
+		}
+		return OrderHub_Stages::get( $order );
+	}
+
+	/**
+	 * Pedido asociado al correo (solo si es un correo de cliente).
+	 */
+	private static function email_order( $email ) {
+		if ( ! is_object( $email ) ) {
+			return null;
+		}
+		if ( isset( $email->object ) && is_a( $email->object, 'WC_Order' ) ) {
+			return $email->object;
+		}
+		return null;
+	}
+
+	/**
+	 * Asegura la cabecera Content-Type: text/html.
+	 */
+	private static function ensure_html_header( array $headers ): array {
+		$found = false;
+		foreach ( $headers as $header ) {
+			if ( is_string( $header ) && false !== stripos( $header, 'content-type:' ) ) {
+				$found = true;
+				if ( false === stripos( $header, 'text/html' ) ) {
+					$headers = array_map(
+						static function ( $h ) {
+							return is_string( $h ) && false !== stripos( $h, 'content-type:' ) ? 'Content-Type: text/html; charset=UTF-8' : $h;
+						},
+						$headers
+					);
+				}
+			}
+		}
+		if ( ! $found ) {
+			$headers[] = 'Content-Type: text/html; charset=UTF-8';
+		}
+		return $headers;
+	}
+
+	/**
+	 * CSS de marca para los correos de WooCommerce.
+	 */
+	private static function brand_css() {
+		return '
+		body{background:#f4f6f9 !important;}
+		#header_container{background:#14315c !important;padding:22px 28px !important;border-radius:12px 12px 0 0 !important;}
+		#header_container h1{color:#ffffff !important;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif !important;font-size:22px !important;margin:0 !important;}
+		#header_container a{color:#ffffff !important;text-decoration:none !important;}
+		#content{background:#ffffff !important;padding:26px 28px !important;border-radius:0 0 12px 12px !important;}
+		#footer_container{background:#f9fafb !important;padding:16px 28px !important;border-top:1px solid #e3e8ef !important;color:#6b7280 !important;font-size:12px !important;}
+		#footer_container p{margin:0 !important;}
+		.email-introduction{color:#1f2937 !important;}
+		h2{color:#14315c !important;}
+		.order-table{border-color:#e3e8ef !important;}
+		';
+	}
+
 	/**
 	 * Envía la notificación de una etapa, si está activa.
 	 */
@@ -132,6 +393,13 @@ class OrderHub_Mailer {
 			return false;
 		}
 
+		// No repetir si esa etapa ya se notificó hace poco (evita duplicados
+		// cuando se cambia estado y etapa a la vez).
+		$notified = $order->get_meta( self::META_NOTIFIED, true );
+		if ( ! $force && is_array( $notified ) && isset( $notified[ $stage ] ) && ( time() - (int) $notified[ $stage ] ) < self::DUPLICATE_WINDOW ) {
+			return false;
+		}
+
 		$to = $order->get_billing_email();
 		if ( ! $to || ! is_email( $to ) ) {
 			return false;
@@ -150,6 +418,15 @@ class OrderHub_Mailer {
 		}
 
 		$sent = wp_mail( $to, $subject, $html, $headers );
+
+		// Marca la etapa como notificada para no duplicar con WooCommerce.
+		if ( $sent ) {
+			$notified = $order->get_meta( self::META_NOTIFIED, true );
+			$notified = is_array( $notified ) ? $notified : array();
+			$notified[ $stage ] = time();
+			$order->update_meta_data( self::META_NOTIFIED, $notified );
+			$order->save();
+		}
 
 		// Nota interna para trazabilidad.
 		if ( $sent ) {
@@ -186,7 +463,7 @@ class OrderHub_Mailer {
 			'{customer_first_name}' => $first ? $first : $name,
 			'{customer_last_name}'  => $last,
 			'{customer_email}'      => $order->get_billing_email(),
-			'{order_number}'        => $order->get_order_number(),
+			'{order_number}'        => OrderHub_Plugin::order_number( $order ),
 			'{order_date}'          => $date,
 			'{order_total}'         => wp_strip_all_tags( $order->get_formatted_order_total() ),
 			'{order_items}'         => self::items_plain( $order ),
@@ -260,8 +537,10 @@ class OrderHub_Mailer {
 		$footer = nl2br( esc_html( $footer ) );
 
 		// Body: allow safe HTML; also convert plain newlines to paragraphs/line breaks.
+		// Los saltos de línea se aplican siempre (salvo que el texto ya traiga
+		// etiquetas de párrafo o <br>), para que el texto no quede pegado.
 		$body_html = wp_kses_post( (string) $body );
-		if ( false === strpos( $body_html, '<p' ) && false === strpos( $body_html, '<table' ) && false === strpos( $body_html, '<br' ) ) {
+		if ( false === strpos( $body_html, '<p' ) && false === strpos( $body_html, '<br' ) ) {
 			$body_html = nl2br( $body_html );
 		}
 

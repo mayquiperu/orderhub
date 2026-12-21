@@ -17,6 +17,13 @@ class OrderHub_Activator {
 			update_option( self::PER_PAGE_OPT, 25 );
 		}
 
+		// El checkout de Elementor guarda el HTML ya renderizado del widget:
+		// si esa caché es vieja, seguiría sin verse el campo de cupón.
+		if ( class_exists( 'OrderHub_Checkout_Coupon' ) ) {
+			OrderHub_Checkout_Coupon::clear_elementor_cache();
+			update_option( 'orderhub_elementor_cache_cleared_for', ORDERHUB_VERSION, false );
+		}
+
 		flush_rewrite_rules();
 	}
 

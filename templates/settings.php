@@ -26,6 +26,15 @@ $panel_url       = $panel_url ? $panel_url : home_url( '/' );
 				</label>
 			</p>
 			<p>
+				<label for="oh-mail-wc"><?php esc_html_e( 'Correos de WooCommerce', 'orderhub' ); ?></label>
+				<select id="oh-mail-wc" name="oh_mail[wc_override]">
+					<option value="design" <?php selected( $mail_settings['wc_override'], 'design' ); ?>><?php esc_html_e( 'Forzar el diseño de OrderHub (recomendado)', 'orderhub' ); ?></option>
+					<option value="only" <?php selected( $mail_settings['wc_override'], 'only' ); ?>><?php esc_html_e( 'Solo los correos de OrderHub (apaga los de WooCommerce)', 'orderhub' ); ?></option>
+					<option value="no" <?php selected( $mail_settings['wc_override'], 'no' ); ?>><?php esc_html_e( 'Dejar WooCommerce como está', 'orderhub' ); ?></option>
+				</select>
+				<small class="oh-muted"><?php esc_html_e( 'WooCommerce envía sus propios correos al cliente (pedido en proceso, completado, etc.) con su propio diseño. Con «Forzar el diseño de OrderHub» esos correos salen con tu logo, tu pie y los textos configurados abajo. Con «Solo los correos de OrderHub» se apagan los de WooCommerce y solo recibes los tuyos por etapa.', 'orderhub' ); ?></small>
+			</p>
+			<p>
 				<label for="oh-mail-from-name"><?php esc_html_e( 'Nombre del remitente', 'orderhub' ); ?></label>
 				<input type="text" id="oh-mail-from-name" name="oh_mail[from_name]" value="<?php echo esc_attr( $mail_settings['from_name'] ); ?>" />
 			</p>

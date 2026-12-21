@@ -33,7 +33,7 @@ $notes = wc_get_order_notes( array( 'order_id' => $order->get_id() ) );
 <div class="oh-detail-grid">
 	<section class="oh-card">
 		<h3>
-			<?php printf( esc_html__( 'Pedido #%s', 'orderhub' ), esc_html( $order->get_order_number() ) ); ?>
+			<?php printf( esc_html__( 'Pedido #%s', 'orderhub' ), esc_html( OrderHub_Plugin::order_number( $order ) ) ); ?>
 			<span class="oh-badge oh-stage-<?php echo esc_attr( $stage ); ?>"><?php echo esc_html( OrderHub_Stages::label( $stage ) ); ?></span>
 		</h3>
 		<p><strong><?php esc_html_e( 'Fecha:', 'orderhub' ); ?></strong> <?php echo $order->get_date_created() ? esc_html( $order->get_date_created()->date( 'd/m/Y H:i' ) ) : '—'; ?></p>
@@ -151,6 +151,10 @@ $notes = wc_get_order_notes( array( 'order_id' => $order->get_id() ) );
 		<p><strong><?php esc_html_e( 'Impuestos:', 'orderhub' ); ?></strong> <?php echo wp_kses_post( wc_price( $order->get_total_tax(), array( 'currency' => $order->get_currency() ) ) ); ?></p>
 		<?php if ( $order->get_discount_total() > 0 ) : ?>
 			<p><strong><?php esc_html_e( 'Descuentos:', 'orderhub' ); ?></strong> <?php echo wp_kses_post( wc_price( $order->get_discount_total(), array( 'currency' => $order->get_currency() ) ) ); ?></p>
+			<?php $oh_coupons = $order->get_coupon_codes(); ?>
+			<?php if ( ! empty( $oh_coupons ) ) : ?>
+				<p><strong><?php esc_html_e( 'Código de descuento:', 'orderhub' ); ?></strong> <?php echo esc_html( implode( ', ', $oh_coupons ) ); ?></p>
+			<?php endif; ?>
 		<?php endif; ?>
 		<p class="oh-total"><strong><?php esc_html_e( 'Total:', 'orderhub' ); ?></strong> <?php echo wp_kses_post( wc_price( $order->get_total(), array( 'currency' => $order->get_currency() ) ) ); ?></p>
 	</div>
